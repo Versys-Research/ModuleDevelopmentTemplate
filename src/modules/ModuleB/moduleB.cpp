@@ -1,5 +1,4 @@
 #include "modules/ModuleB/moduleB.h"
-#include <iostream>
 #include <string>
 
 ModuleB::ModuleB(const std::string& moduleName, const std::string& moduleVersion)
@@ -28,7 +27,7 @@ bool ModuleB::Loop(){
     // Here we will request the SimpleResource to calculate a+b then publish c to workspace
     ModuleID publisher_id("ModuleA");
     std::chrono::system_clock::time_point timestamp;
-    auto result = GetFromWorkspace<int>("Result", publisher_id, timestamp);
+    const auto result = GetFromWorkspace<int>("Result", publisher_id, timestamp);
     if (result) {
         LogI("Result from workspace: " + std::to_string(*result));
         return false;

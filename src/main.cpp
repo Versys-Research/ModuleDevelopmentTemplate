@@ -12,7 +12,6 @@
 #include <ModuleA/moduleA.h>
 #include <ModuleB/moduleB.h>
 #include <ModuleTypes.h>
-#include <any>
 
 /*
 
@@ -94,40 +93,25 @@ int main(){
     // Initialize VisionRT
     g_vision_rt_manager = std::make_unique<VisionRT>();
 
-    // Create ModuleA & ModuleB instance then
-    // Register ModuleA & B to VisionRT
-    auto mA = std::make_shared<ModuleA>("ModuleA", "v1.0.0"); // new ModuleA() | std::make_shared<ten module>("ModuleA" <- ID module);
-    auto mB = std::make_shared<ModuleB>("ModuleB", "v1.0.0");
+    // Create and register ModuleA & ModuleB using the convenient factory helpers
+    auto mA = g_vision_rt_manager->CreateModule<ModuleA>("ModuleA", "v1.0.0");
+    auto mB = g_vision_rt_manager->CreateModule<ModuleB>("ModuleB", "v1.0.0");
 
-    SystemLogger::info("MainApp", "All module loaded. Pending registration.");
+    if (!mA || !mB) {
+        SystemLogger::error("MainApp", "Module registration failed.");
+        return -1;
+    }
 
-    if(g_vision_rt_manager->RegisterModule(mA)){
-        SystemLogger::info("MainApp", "ModuleA registered successfully.");
-    }else{
-        // handle module registration failure
-        SystemLogger::error("MainApp", "ModuleA registration failed.");
-    }
-    if(g_vision_rt_manager->RegisterModule(mB)){
-        SystemLogger::info("MainApp", "ModuleB registered successfully.");
-    }else{
-        // handle module registration failure
-        SystemLogger::error("MainApp", "ModuleB registration failed.");
-    }
-    
-    //register resources
-    // - Create a SimpleResource instance
-    std::shared_ptr<SimpleResource> res_instance = std::make_shared<SimpleResource>();
-    // - Get data from console
-    res_instance->input();
-    // - Register the resource with VisionRT as name "input"
-    //   using std::any to store the resource
-    if(g_vision_rt_manager->RegisterResource("input", res_instance)){
-        SystemLogger::info("MainApp", "Resource 'input' registered successfully.");
-    }else{
-        // handle resource registration failure
+    SystemLogger::info("MainApp", "All modules registered.\n");
+
+    // Register resources using the in-place factory and gather input
+    auto res_instance = g_vision_rt_manager->CreateResource<SimpleResource>("input");
+    if (!res_instance) {
         SystemLogger::error("MainApp", "Resource 'input' registration failed.");
         return -1;
     }
+    // - Get data from console
+    res_instance->input();
 
     // Invoke the modules
     if(g_vision_rt_manager->InvokeModule("ModuleA")){ // -> tạo thread life-cycle setup loop exit
