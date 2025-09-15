@@ -49,6 +49,7 @@ protected:
     // Request a resource (non-blocking).
     template<typename T>
     std::shared_ptr<T> RequestResource(const ResourceName& name);
+    ResourceDataItem GetRawResource(const ResourceName& name);
 
     // Wait for a resource to be available (blocking).
     template<typename T>
@@ -109,23 +110,21 @@ std::shared_ptr<T> VisionRT_Module::RequestResource(const ResourceName& name) {
     return nullptr;
 }
 
+inline ResourceDataItem VisionRT_Module::GetRawResource(const ResourceName& name) {
+    if (_vision_rt_manager) {
+        return _vision_rt_manager->GetResourceItem(name);
+    }
+    LogE("VisionRT manager not set, cannot get resource: " + name);
+    return {};
+}
+
 template<typename T>
 std::shared_ptr<T> VisionRT_Module::WaitForResource(const ResourceName& name, std::chrono::milliseconds timeout) {
     if (!_vision_rt_manager) {
         LogE("VisionRT manager not set, cannot wait for resource: " + name);
         return nullptr;
     }
-    std::any resource_any = _vision_rt_manager->WaitForResource(name, timeout);
-    if (resource_any.has_value()) {
-        try {
-            return std::any_cast<std::shared_ptr<T>>(resource_any);
-        } catch (const std::bad_any_cast& e) {
-            LogE("Type mismatch for waited resource '" + name + "'. Expected std::shared_ptr<" + typeid(T).name() +
-                 ">, Got: " + resource_any.type().name() + ". Details: " + e.what());
-            return nullptr;
-        }
-    }
-    return nullptr; // Timeout or resource not found
+    return _vision_rt_manager->WaitForResource<T>(name, timeout);
 }
 
 template<typename T>
@@ -139,33 +138,13 @@ bool VisionRT_Module::SubscribeToResource(const ResourceName& name,
         LogE("SubscribeToResource: Null typed_callback provided for resource '" + name + "'.");
         return false;
     }
-    // Create a raw callback that wraps the typed_callback
-    ResourceEventCallbackRaw raw_cb = 
-        [this, name, typed_callback_captured = std::move(typed_callback)] 
-        (const ResourceName& res_name_from_rt, const std::any& resource_any) {
-        // 'this' capture is for LogE, use res_name_from_rt for consistency
-        if (resource_any.has_value()) {
-            try {
-                std::shared_ptr<T> typed_res = std::any_cast<std::shared_ptr<T>>(resource_any);
-                typed_callback_captured(res_name_from_rt, typed_res);
-            } catch (const std::bad_any_cast& e) {
-                // Log from module context
-                this->LogE("Type mismatch in resource subscription for '" + res_name_from_rt + "'. Expected std::shared_ptr<" + typeid(T).name() +
-                     ">, Got: " + resource_any.type().name() + ". Details: " + e.what());
-            }
-        } else {
-            // This case (empty any) shouldn't happen if VisionRT always passes a valid 'any' on registration.
-            this->LogW("Received notification for resource '" + res_name_from_rt + "' but std::any has no value.");
-        }
-    };
-    return _vision_rt_manager->SubscribeToResourceRegistration(name, _id, std::move(raw_cb));
+    return _vision_rt_manager->SubscribeToResourceRegistration<T>(name, _id, std::move(typed_callback));
 }
 
 template<typename T>
 bool VisionRT_Module::PublishToWorkspace(const WorkspaceKey& key, std::shared_ptr<T> data_to_publish) {
     if (_vision_rt_manager) {
-        std::shared_ptr<void> void_ptr = std::static_pointer_cast<void>(data_to_publish);
-        return _vision_rt_manager->PublishToWorkspace(this->_id, key, void_ptr, typeid(T));
+        return _vision_rt_manager->PublishToWorkspace(this->_id, key, std::move(data_to_publish));
     }
     LogE("VisionRT manager not set, cannot publish to workspace key: " + key);
     return false;
@@ -174,23 +153,13 @@ bool VisionRT_Module::PublishToWorkspace(const WorkspaceKey& key, std::shared_pt
 template<typename T>
 std::shared_ptr<T> VisionRT_Module::GetFromWorkspace(
     const WorkspaceKey& key, 
-    ModuleID& out_publisher_id, 
+    ModuleID& out_publisher_id,
     std::chrono::system_clock::time_point& out_timestamp) {
     if (_vision_rt_manager) {
-        WorkspaceDataItem item = _vision_rt_manager->GetFromWorkspace(key); 
-        if (item.data_ptr && item.type_info == std::type_index(typeid(T))) {
-            out_publisher_id = item.publisher_id;
-            out_timestamp = item.last_updated_timestamp;
-            return std::static_pointer_cast<T>(item.data_ptr);
-        }
-        if (item.data_ptr && item.type_info != std::type_index(typeid(T))) { // Only log if data exists but type is wrong
-            LogW("Type mismatch for workspace key '" + key + "'. Expected: " + typeid(T).name() + 
-                 ", Got: " + item.type_info.name());
-        }
-    } else {
-        LogE("VisionRT manager not set, cannot get from workspace key: " + key);
+        return _vision_rt_manager->GetFromWorkspace<T>(key, out_publisher_id, out_timestamp);
     }
-    out_publisher_id.clear(); // Ensure output params are cleared on failure/no data
+    LogE("VisionRT manager not set, cannot get from workspace key: " + key);
+    out_publisher_id.clear();
     out_timestamp = {};
     return nullptr;
 }
@@ -198,30 +167,16 @@ std::shared_ptr<T> VisionRT_Module::GetFromWorkspace(
 template<typename T>
 std::shared_ptr<T> VisionRT_Module::WaitForWorkspaceData(
     const WorkspaceKey& key, 
-    ModuleID& out_publisher_id, 
+    ModuleID& out_publisher_id,
     std::chrono::system_clock::time_point& out_timestamp,
     std::chrono::milliseconds timeout) {
-
     if (!_vision_rt_manager) {
         LogE("VisionRT manager not set, cannot wait for workspace data: " + key);
-        out_publisher_id.clear(); out_timestamp = {};
+        out_publisher_id.clear();
+        out_timestamp = {};
         return nullptr;
     }
-
-    WorkspaceDataItem item = _vision_rt_manager->WaitForWorkspaceKey(key, timeout);
-    if (item.data_ptr) { // Check if data_ptr is valid (item is not default-constructed)
-        if (item.type_info == std::type_index(typeid(T))) {
-            out_publisher_id = item.publisher_id;
-            out_timestamp = item.last_updated_timestamp;
-            return std::static_pointer_cast<T>(item.data_ptr);
-        } else {
-            LogW("Type mismatch for waited workspace key '" + key + "'. Expected: " + typeid(T).name() + 
-                 ", Got: " + item.type_info.name());
-        }
-    }
-    out_publisher_id.clear();
-    out_timestamp = {};
-    return nullptr; // Timeout or type mismatch
+    return _vision_rt_manager->WaitForWorkspaceKey<T>(key, out_publisher_id, out_timestamp, timeout);
 }
 
 template<typename T>
@@ -237,36 +192,7 @@ bool VisionRT_Module::SubscribeToWorkspaceData(
         LogE("SubscribeToWorkspaceData: Null typed_callback provided for key '" + key + "'.");
         return false;
     }
-    
-    WorkspaceEventCallbackRaw raw_cb = 
-        [this, key_cap = key, typed_callback_captured = std::move(typed_callback)] 
-        (const WorkspaceKey& key_from_rt, const WorkspaceDataItem& item) {
-        // 'this' capture is for LogW/LogE. Use key_from_rt for consistency.
-        if (item.data_ptr) {
-            if (item.type_info == std::type_index(typeid(T))) {
-                try {
-                    std::shared_ptr<T> typed_data = std::static_pointer_cast<T>(item.data_ptr);
-                    typed_callback_captured(key_from_rt, typed_data, item.publisher_id, item.last_updated_timestamp);
-                } catch (const std::bad_cast& e) { // Should not happen if type_info matches, but defensive
-                    this->LogE("std::static_pointer_cast failed for workspace key '" + key_from_rt + "' despite type_info match. Details: " + e.what());
-                }
-            } else {
-                this->LogW("Type mismatch in workspace subscription for key '" + key_from_rt + "'. Expected: " + typeid(T).name() + 
-                           ", Got: " + item.type_info.name());
-            }
-        } else {
-            // This case could happen if an empty WorkspaceDataItem is somehow passed, though VisionRT should pass populated one.
-            this->LogW("Received notification for workspace key '" + key_from_rt + "' but data_ptr is null.");
-        }
-    };
-    return _vision_rt_manager->SubscribeToWorkspaceKey(key, _id, std::move(raw_cb));
+    return _vision_rt_manager->SubscribeToWorkspaceKey<T>(key, _id, std::move(typed_callback));
 }
 
-
 #endif // VISION_RT_MODULE_H
-
-// --- Template member function definitions ---
-
-// RequestResource
-
-

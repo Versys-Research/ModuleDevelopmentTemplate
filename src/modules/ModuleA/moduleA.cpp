@@ -26,18 +26,16 @@ bool ModuleA::Loop(){
     // a + b
     // Here we will request the SimpleResource to calculate a+b then publish c to workspace
     // RequestResource<data_type>("...")
-    auto resource = RequestResource<SimpleResource>("input");
+    const auto resource = RequestResource<SimpleResource>("input");
     if (resource) {
         LogI("Resource acquired. a: " + std::to_string(resource->a) + ", b: " + std::to_string(resource->b));
-        
-        int c = resource->a + resource->b;
-        // pointer 
+
+        const int c = resource->a + resource->b;
 
         LogI("Calculated c: " + std::to_string(c));
 
         // Publish the result to workspace
-        auto result = std::make_shared<int>(c);
-        PublishToWorkspace<int>("Result", result);
+        PublishToWorkspace<int>("Result", std::make_shared<int>(c));
         LogI("Published result to workspace.");
         
         //this supposed to calculate 1 time so we stop it here. 

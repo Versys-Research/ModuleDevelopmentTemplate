@@ -2,12 +2,13 @@
 #include <iostream> // For console output mirror
 #include <sstream> // For string stream
 #include <iomanip> // For std::put_time
+#include <memory>
 
-SystemLogger* SystemLogger::_instance = nullptr;
+std::unique_ptr<SystemLogger> SystemLogger::_instance;
 
 void SystemLogger::initialize(const std::string& filename) {
     if (!_instance) {
-        _instance = new SystemLogger(filename);
+        _instance = std::make_unique<SystemLogger>(filename);
     }
 }
 
@@ -16,7 +17,7 @@ SystemLogger* SystemLogger::getInstance() {
     if (!_instance) {
         initialize(); // Default initialization if not called explicitly
     }
-    return _instance;
+    return _instance.get();
 }
 
 SystemLogger::SystemLogger(const std::string& filename) {
