@@ -485,29 +485,25 @@ std::vector<std::pair<ModuleID, ModuleState>> VisionRT::ListModulesWithStates() 
 
 // --- Resource Management ---
 
-bool VisionRT::RegisterResource(const ResourceName& name, std::any resource_handle) {
-    std::any resource_snapshot; // For notifications
+bool VisionRT::RegisterResource(const ResourceName& name, std::shared_ptr<void> resource_handle, const std::type_info& type) {
+    ResourceDataItem snapshot;
     bool newly_registered = false;
 
     {
         std::lock_guard<std::recursive_mutex> lock(_resource_registry_mutex);
         if (_resource_registry.count(name)) {
             SystemLogger::error("VisionRT", "Resource with name '" + name + "' already registered. Overwriting not supported by default.");
-            // To support overwrite, would need to unregister then register, or modify existing.
-            // For now, fail if already exists.
             return false;
         }
-        _resource_registry[name] = resource_handle; // Using operator[] which might default construct then assign
-                                                    // or use emplace for efficiency if `resource_handle` is rvalue
-        // _resource_registry.emplace(name, std::move(resource_handle)); // Better if resource_handle can be moved
-        
-        resource_snapshot = _resource_registry[name]; // Make a copy for notification (std::any is copyable)
+        ResourceDataItem item(std::move(resource_handle), type);
+        _resource_registry.emplace(name, item);
+        snapshot = _resource_registry[name];
         newly_registered = true;
-        SystemLogger::info("VisionRT", "Resource '" + name + "' registered (type: " + resource_handle.type().name() + ").");
-    } // _resource_registry_mutex released
+        SystemLogger::info("VisionRT", "Resource '" + name + "' registered (type: " + std::string(type.name()) + ").");
+    }
 
     if (newly_registered) {
-        NotifyResourceRegisteredSubscribers(name, resource_snapshot);
+        NotifyResourceRegisteredSubscribers(name, snapshot);
     }
     return true;
 }
@@ -546,8 +542,16 @@ bool VisionRT::UnregisterResource(const ResourceName& name) {
     return true;
 }
 
+ResourceDataItem VisionRT::GetResourceItem(const ResourceName& name) {
+    std::lock_guard<std::recursive_mutex> lock(_resource_registry_mutex);
+    auto it = _resource_registry.find(name);
+    if (it != _resource_registry.end()) {
+        return it->second; // copy
+    }
+    return {};
+}
 
-std::any VisionRT::WaitForResource(const ResourceName& name, std::chrono::milliseconds timeout_duration) {
+ResourceDataItem VisionRT::WaitForResource(const ResourceName& name, std::chrono::milliseconds timeout_duration) {
     std::shared_ptr<WaitContext> wc;
     {
         std::lock_guard<std::recursive_mutex> event_lock(_event_system_mutex);
@@ -591,12 +595,11 @@ std::any VisionRT::WaitForResource(const ResourceName& name, std::chrono::millis
         if (it != _resource_registry.end()) {
             return it->second; // Return copy
         }
-        // If predicate was true but now it's gone, means it was unregistered between wake and this lock.
         SystemLogger::warning("VisionRT", "Resource '" + name + "' disappeared after waiting. Returning empty.");
     } else {
         SystemLogger::debug("VisionRT", "WaitForResource timed out for: " + name);
     }
-    return {}; // Timeout or resource not found after wait
+    return {}; // Timeout or not found
 }
 
 bool VisionRT::SubscribeToResourceRegistration(const ResourceName& name, const ModuleID& subscriber_id, ResourceEventCallbackRaw callback) {
@@ -609,7 +612,7 @@ bool VisionRT::SubscribeToResourceRegistration(const ResourceName& name, const M
     SystemLogger::info("VisionRT", "Module '" + subscriber_id + "' subscribed to resource '" + name + "'.");
 
     // Immediate callback if resource already exists
-    std::any existing_resource_snapshot;
+    ResourceDataItem existing_resource_snapshot;
     bool resource_exists = false;
     {
         std::lock_guard<std::recursive_mutex> res_lock(_resource_registry_mutex);
@@ -622,7 +625,6 @@ bool VisionRT::SubscribeToResourceRegistration(const ResourceName& name, const M
     if (resource_exists) {
         SystemLogger::info("VisionRT", "Resource '" + name + "' already exists. Invoking callback immediately for subscriber '" + subscriber_id + "'.");
         try {
-             // Access the just stored callback directly to avoid re-locking _event_system_mutex problems
             _resource_event_callbacks[name][subscriber_id](name, existing_resource_snapshot);
         } catch (const std::exception& e) {
             SystemLogger::error("VisionRT", "Exception in immediate resource callback for '" + name + "': " + e.what());
@@ -648,7 +650,7 @@ bool VisionRT::UnsubscribeFromResourceRegistration(const ResourceName& name, con
 }
 
 
-void VisionRT::NotifyResourceRegisteredSubscribers(const ResourceName& name, const std::any& resource_snapshot) {
+void VisionRT::NotifyResourceRegisteredSubscribers(const ResourceName& name, const ResourceDataItem& resource_snapshot) {
     std::vector<ResourceEventCallbackRaw> callbacks_to_run;
     std::shared_ptr<WaitContext> wc_to_notify;
 

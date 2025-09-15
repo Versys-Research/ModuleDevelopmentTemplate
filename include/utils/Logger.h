@@ -6,6 +6,7 @@
 #include <mutex>
 #include <chrono>
 #include <iomanip> // For std::put_time
+#include <memory>
 
 class SystemLogger {
 public:
@@ -28,7 +29,7 @@ public:
 private:
     std::ofstream _logFile;
     std::mutex _mutex;
-    static SystemLogger* _instance;
+    static std::unique_ptr<SystemLogger> _instance;
 
     std::string levelToString(Level level);
     std::string getCurrentTimestamp();

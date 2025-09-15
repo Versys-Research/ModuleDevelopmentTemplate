@@ -1,10 +1,8 @@
-#ifndef ModuleA_H
-#define ModuleA_H
+#ifndef MODULEA_H
+#define MODULEA_H
 
-#include "VisionRT/vision_rt_module.h" 
+#include "VisionRT/vision_rt_module.h"
 #include <string>
-#include <chrono>
-#include <thread>
 
 class ModuleA : public VisionRT_Module {
 public:
@@ -20,4 +18,4 @@ public:
 
 };
 
-#endif //ModuleA_H
+#endif // MODULEA_H
