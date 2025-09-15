@@ -8,7 +8,6 @@
 #include <typeindex> // For std::type_index
 #include <atomic>    // For ModuleState in ModuleRuntimeInfo if accessed from multiple threads
 #include <functional> // For std::function
-#include <any>
 
 using ModuleID = std::string;
 using ResourceName = std::string;
@@ -25,6 +24,39 @@ enum class ModuleState {
     STOPPED,        // Thread finished execution
     ERROR_SETUP,    // Setup() failed
     ERROR_RUNTIME   // Loop() indicated an unrecoverable error or unhandled exception occurred
+};
+
+struct ResourceDataItem {
+    std::shared_ptr<void> resource_ptr;
+    std::type_index type_info;
+    mutable std::mutex item_mutex;
+
+    ResourceDataItem() : type_info(typeid(nullptr)) {}
+
+    ResourceDataItem(std::shared_ptr<void> ptr, const std::type_info& ti)
+        : resource_ptr(std::move(ptr)), type_info(ti) {}
+
+    ResourceDataItem(const ResourceDataItem& other)
+        : resource_ptr(other.resource_ptr),
+          type_info(other.type_info) {}
+
+    ResourceDataItem& operator=(const ResourceDataItem& other) {
+        if (this == &other) return *this;
+        resource_ptr = other.resource_ptr;
+        type_info = other.type_info;
+        return *this;
+    }
+
+    ResourceDataItem(ResourceDataItem&& other) noexcept
+        : resource_ptr(std::move(other.resource_ptr)),
+          type_info(std::move(other.type_info)) {}
+
+    ResourceDataItem& operator=(ResourceDataItem&& other) noexcept {
+        if (this == &other) return *this;
+        resource_ptr = std::move(other.resource_ptr);
+        type_info = std::move(other.type_info);
+        return *this;
+    }
 };
 
 struct WorkspaceDataItem {
@@ -83,9 +115,9 @@ struct WorkspaceDataItem {
     }
 };
 
-// Callback types for VisionRT level (dealing with raw WorkspaceDataItem and std::any)
+// Callback types for VisionRT level dealing with raw data items
 using WorkspaceEventCallbackRaw = std::function<void(const WorkspaceKey&, const WorkspaceDataItem&)>;
-using ResourceEventCallbackRaw = std::function<void(const ResourceName&, const std::any&)>;
+using ResourceEventCallbackRaw = std::function<void(const ResourceName&, const ResourceDataItem&)>;
 
 
 #endif // VISION_RT_COMMON_H
